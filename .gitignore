@@ -1,0 +1,7 @@
+*.jpg
+*.tiff
+*.png
+
+__pycache__
+
+venv*
