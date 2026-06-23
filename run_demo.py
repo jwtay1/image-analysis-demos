@@ -1,68 +1,141 @@
+''' Demonstration of image compression
+
+This script generates images which are compressed using different algorithms, then generates plots to compare how the data has changed. The original image data is from the ThermoFisher FluoCells Prepared Slide #1 (F36924).
+
+In this script, we only use the nuclear channel. A mask is first made from the original image. The same mask is used to measure nuclear intensity in the other channels.
+'''
+
+import numpy as np
 import skimage as sk
 import tifffile
 from matplotlib import pyplot as plt
 
-ROI = [1100, 550, 1000, 1000]
 
-img = sk.io.imread("../data/sample_BPAE-01_cropped.tif")
-print(img.dtype)
+def export_image(filename, image):
 
-img = img[ROI[1]:(ROI[1] + ROI[3]), ROI[0]:(ROI[0] + ROI[2]), :]
+    # Normalize the original image
+    image = sk.util.img_as_float(image)
 
-img = sk.util.img_as_ubyte(img) # Note: JPEG compression does not work with 16-bit images so have to downsample
+    Imax = np.max(image)
+    Imin = np.min(image)
+
+    image = (image - Imin) / (Imax - Imin)
+
+    image = sk.util.img_as_ubyte(image)
+
+    sk.io.imsave(filename, image)
+
+def segment_nuclei(image):
+
+    th = sk.filters.threshold_otsu(image)
+
+    mask = image > th
+
+    mask = sk.morphology.remove_small_holes(mask, max_size=40)
+    mask = sk.morphology.remove_small_objects(mask, max_size=500)
+
+    mask = sk.morphology.opening(mask, sk.morphology.disk(20))
+
+    labels = sk.measure.label(mask)
+
+    return labels
+
+def measure_intensity(labels, image):
+
+    if image.dtype == float:
+        # Convert back to 8-bit intensity
+        image = sk.util.img_as_ubyte(image)
+
+    props = sk.measure.regionprops_table(labels, image, properties=("intensity_mean",))
+
+    return props["intensity_mean"]
+
+def calculate_image_diff(ref, image):
+
+    diff_pixels = ref - image   
+
+    return np.mean(diff_pixels)
+
+def convert_ubyte(image):
+    """
+    Convert an image to a normalized ubyte
+
+    Parameters
+    ----------
+    image : ndarray
+        Input image
+    """
+
+    Imax = np.max(image)
+    Imin = np.min(image)
+
+    image = (image - Imin) / (Imax - Imin)
+
+    image = sk.util.img_as_ubyte(image)
+
+    return image
+
+def main():
+
+    # Load the original image
+    # Note: Original image is uint16
+
+    img = sk.io.imread("../data/sample_BPAE-01_cropped.tif")  
+    ROI = [1100, 550, 1000, 1000]
+
+    img = img[ROI[1]:(ROI[1] + ROI[3]), ROI[0]:(ROI[0] + ROI[2]), 0]
+
+    # img = sk.util.img_as_ubyte(img) # Note: JPEG compression does not work with 16-bit images so have to downsample
+    img = convert_ubyte(img)
+
+    # Save the original (but downconverted) image
+    export_image("original.png", img)
+    
+    labels = segment_nuclei(img)
+    intensity_original = measure_intensity(labels, img)
+
+    # --- Compress images ---
+
+    # TIFF (LZW - Lossless)
+    tifffile.imwrite("image_lzw.tiff", img, compression="lzw")
+    img_lzw_tiff = sk.io.imread("image_lzw.tiff")
+
+    sk.io.imsave("img_lzw_tiff.png", img_lzw_tiff)
+    intensity_lzw_tiff = measure_intensity(labels, img_lzw_tiff)
+    diff_lzw = calculate_image_diff(img, img_lzw_tiff)
+
+    print(f"LZW Image diff: {diff_lzw}")
+    print(f"LZW Object intensities: {intensity_lzw_tiff}")
+    
+    
+    # TIFF (JPEG - Lossy; Low compression)
+    tifffile.imwrite("image_jpeg_100.tiff", img, compression="jpeg", compressionargs={'level': 100})
+
+    # sk.io.imsave("image_jpeg.jpg", nucl, quality=20)
+    img_jpeg100_tiff = sk.io.imread("image_jpeg_100.tiff")
+
+    intensity_jpeg100_tiff = measure_intensity(labels, img_jpeg100_tiff)
+    diff_jpeg100 = calculate_image_diff(img, img_jpeg100_tiff)
+
+    print(f"JPEG100 Image diff: {diff_jpeg100}")
+    print(f"JPEG100 Object intensities: {intensity_jpeg100_tiff}")
 
 
-nucl = img[..., 0]
+    # TIFF (JPEG - Lossy; High compression)
+    tifffile.imwrite("image_jpeg_50.tiff", img, compression="jpeg", compressionargs={'level': 50})
 
-print(nucl.shape)
+    # sk.io.imsave("image_jpeg.jpg", nucl, quality=20)
+    img_jpeg50_tiff = sk.io.imread("image_jpeg_50.tiff")
 
-th = sk.filters.threshold_otsu(nucl)
+    intensity_jpeg50_tiff = measure_intensity(labels, img_jpeg50_tiff)
+    diff_jpeg50 = calculate_image_diff(img, img_jpeg50_tiff)
 
-nucl_mask = nucl > th
+    print(f"JPEG50 Image diff: {diff_jpeg50}")
+    print(f"JPEG50 Object intensities: {intensity_jpeg50_tiff}")
 
-nucl_mask = sk.morphology.remove_small_holes(nucl_mask, 40)
-nucl_mask = sk.morphology.remove_small_objects(nucl_mask, 500)
 
-nucl_mask = sk.morphology.opening(nucl_mask, sk.morphology.disk(20))
 
-nucl_labels = sk.measure.label(nucl_mask)
 
-# plt.imshow(nucl_labels)
-# plt.show()
-# plt.close()
 
-# Measure intensity
-data_raw = sk.measure.regionprops_table(nucl_labels, nucl, properties=("intensity_mean",))
-print(data_raw)
-
-# Gaussian smoothing
-
-img_filt = sk.filters.gaussian(nucl, 5)
-img_filt = sk.util.img_as_ubyte(img_filt)
-
-data_filt = sk.measure.regionprops_table(nucl_labels, img_filt, properties=("intensity_mean",))
-
-# Compression
-
-tifffile.imwrite("image_lzw.tiff", nucl, compression="lzw")
-tifffile.imwrite("image_jpeg.tiff", nucl, compression="jpeg", compressionargs={'level': 20})
-
-# sk.io.imsave("image_jpeg.jpg", nucl, quality=20)
-
-img_lzw = sk.io.imread("image_lzw.tiff")
-data_lzw = sk.measure.regionprops_table(nucl_labels, img_lzw, properties=("intensity_mean",))
-
-img_jpeg = sk.io.imread("image_jpeg.tiff")
-data_jpeg = sk.measure.regionprops_table(nucl_labels, img_jpeg, properties=("intensity_mean",))
-
-# Plot
-plt.plot(data_raw["intensity_mean"])
-plt.plot(data_filt["intensity_mean"])
-plt.plot(data_lzw["intensity_mean"])
-plt.plot(data_jpeg["intensity_mean"])
-plt.show()
-
-plt.close()
-
-plt.imshow(img_jpeg)
-plt.show()
+if __name__ == "__main__":
+    main()
